@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"strconv"
 	"sync"
+	"time"
 )
 
 func main() {
@@ -14,6 +16,7 @@ func main() {
 		fmt.Println("Usage: go run main.go <directory> <url1> [url2...]")
 		return
 	}
+	client := &http.Client{Timeout: time.Second * 30}
 	pathName := os.Args[1]
 	urls := os.Args[2:]
 	wg := sync.WaitGroup{}
@@ -21,7 +24,7 @@ func main() {
 		wg.Add(1)
 		go func(u string) {
 			defer wg.Done()
-			err := downloadFile(u, pathName)
+			err := downloadFile(client, url, pathName)
 			if err != nil {
 				fmt.Printf("Error downloading %s: %s\n", url, err)
 				return
@@ -31,8 +34,29 @@ func main() {
 	wg.Wait()
 }
 
-func downloadFile(url, savePath string) error {
+func getMetaData(client *http.Client, url string) (int, bool) {
+	size := 0
+	resp, err := client.Head(url)
+	if err != nil {
+		return 0, false
+	}
+	defer resp.Body.Close()
+	contentLength := resp.Header.Get("Content-Length")
+	acceptRanges := resp.Header.Get("Accept-Ranges")
+	if contentLength != "" {
+		size, err = strconv.Atoi(contentLength)
+		if err != nil {
+			return 0, false
+		}
+	}
+	return size, acceptRanges == "bytes"
+}
+
+func downloadFile(client *http.Client, url, savePath string) error {
 	filename := path.Base(url)
+	size, acceptRanges := getMetaData(client, url)
+	fmt.Println("Size: ", size)
+	fmt.Println("AcceptRanges: ", acceptRanges)
 	fmt.Println("Downloading ", filename)
 	err := os.MkdirAll(savePath, os.ModePerm)
 	if err != nil {
