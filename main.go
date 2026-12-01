@@ -63,8 +63,15 @@ func downloadFile(client *http.Client, url, savePath string) error {
 	fmt.Println("Downloading ", filename)
 	fmt.Println("Count of chunks ", totalChunks)
 	var i int64 = 1
+	var start, end int64
+	end = chunkSize
 	for ; i <= totalChunks; i++ {
-		fmt.Println("Chunk ", i, " bytes: ", chunkSize*(i-1), '-', chunkSize*i)
+		fmt.Println("Chunk ", i, " bytes: ", start, "-", end)
+		start = end
+		end += chunkSize
+		if end > size {
+			end = size
+		}
 	}
 	err := os.MkdirAll(savePath, os.ModePerm)
 	if err != nil {
