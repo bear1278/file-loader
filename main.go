@@ -137,7 +137,7 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		}
 		resp, err := getChunkWithRetry(client, url, start, end)
 		if err != nil {
-			return err
+			continue
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusPartialContent {
