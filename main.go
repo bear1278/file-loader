@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,13 @@ import (
 )
 
 const chunkSize = 1 * 1024 * 1024
+
+type DownloadState struct {
+	URL         string `json:"url"`
+	TotalSize   int64  `json:"total_size"`
+	ChunkSize   int    `json:"chunk_size"`
+	TotalChunks int    `json:"total_chunks"`
+}
 
 func main() {
 	if len(os.Args) < 3 {
@@ -37,6 +45,13 @@ func main() {
 	wg.Wait()
 }
 
+func progressFile(state DownloadState, filename string) error {
+	if filename == "" {
+		return errors.New("filename is empty")
+	}
+	data, _ := json.MarshalIndent(state, "", "  ")
+	return os.WriteFile(filename+".progress", data, 0644)
+}
 func getMetaData(client *http.Client, url string) (int64, bool) {
 	var size int64 = 0
 	resp, err := client.Head(url)
@@ -68,7 +83,8 @@ func downloadFile(client *http.Client, url, savePath string) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.Create(savePath + "/" + filename)
+	savePath = path.Join(savePath, filename)
+	file, err := os.Create(savePath)
 	if err != nil {
 		return err
 	}
@@ -77,6 +93,12 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		return err
 	}
 	defer file.Close()
+	err = progressFile(DownloadState{
+		URL:         url,
+		ChunkSize:   chunkSize,
+		TotalChunks: int(totalChunks),
+		TotalSize:   size,
+	}, savePath)
 	for i := int64(1); i <= totalChunks; i++ {
 		req, _ := http.NewRequest("GET", url, nil)
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
