@@ -14,6 +14,8 @@ import (
 )
 
 const chunkSize = 1 * 1024 * 1024
+const maxRetries = 3
+const retryDelay = 2 * time.Second
 
 type DownloadState struct {
 	URL              string `json:"url"`
@@ -133,9 +135,7 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		if state.DownloadedChunks[i-1] {
 			continue
 		}
-		req, _ := http.NewRequest("GET", url, nil)
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
-		resp, err := client.Do(req)
+		resp, err := getChunkWithRetry(client, url, start, end)
 		if err != nil {
 			return err
 		}
@@ -165,4 +165,22 @@ func downloadFile(client *http.Client, url, savePath string) error {
 
 	fmt.Println("Finish ", filename)
 	return err
+}
+
+func getChunkWithRetry(client *http.Client, url string, start, end int64) (*http.Response, error) {
+	response := &http.Response{}
+	err := error(nil)
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		req, _ := http.NewRequest("GET", url, nil)
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+		response, err = client.Do(req)
+		if err == nil {
+			break
+		}
+
+		if attempt < maxRetries-1 {
+			time.Sleep(retryDelay)
+		}
+	}
+	return response, err
 }
