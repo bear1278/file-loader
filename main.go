@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const chunkSize = 1 * 1024 * 1024
+
 func main() {
 	if len(os.Args) < 3 {
 		fmt.Println("Usage: go run main.go <directory> <url1> [url2...]")
@@ -34,8 +36,8 @@ func main() {
 	wg.Wait()
 }
 
-func getMetaData(client *http.Client, url string) (int, bool) {
-	size := 0
+func getMetaData(client *http.Client, url string) (int64, bool) {
+	var size int64 = 0
 	resp, err := client.Head(url)
 	if err != nil {
 		return 0, false
@@ -44,7 +46,7 @@ func getMetaData(client *http.Client, url string) (int, bool) {
 	contentLength := resp.Header.Get("Content-Length")
 	acceptRanges := resp.Header.Get("Accept-Ranges")
 	if contentLength != "" {
-		size, err = strconv.Atoi(contentLength)
+		size, err = strconv.ParseInt(contentLength, 10, 64)
 		if err != nil {
 			return 0, false
 		}
@@ -55,9 +57,15 @@ func getMetaData(client *http.Client, url string) (int, bool) {
 func downloadFile(client *http.Client, url, savePath string) error {
 	filename := path.Base(url)
 	size, acceptRanges := getMetaData(client, url)
+	totalChunks := (size + chunkSize - 1) / chunkSize
 	fmt.Println("Size: ", size)
 	fmt.Println("AcceptRanges: ", acceptRanges)
 	fmt.Println("Downloading ", filename)
+	fmt.Println("Count of chunks ", totalChunks)
+	var i int64 = 1
+	for ; i <= totalChunks; i++ {
+		fmt.Println("Chunk ", i, " bytes: ", chunkSize*(i-1), '-', chunkSize*i)
+	}
 	err := os.MkdirAll(savePath, os.ModePerm)
 	if err != nil {
 		return err
@@ -71,6 +79,10 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		return fmt.Errorf("bad status: %s", resp.Status)
 	}
 	file, err := os.Create(savePath + "/" + filename)
+	if err != nil {
+		return err
+	}
+	err = file.Truncate(size)
 	if err != nil {
 		return err
 	}
