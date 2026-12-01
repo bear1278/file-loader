@@ -79,6 +79,9 @@ func downloadFile(client *http.Client, url, savePath string) error {
 	totalChunks := (size + chunkSize - 1) / chunkSize
 	var start, end int64
 	end = chunkSize - 1
+	if end > size {
+		end = size - 1
+	}
 	err := os.MkdirAll(savePath, os.ModePerm)
 	if err != nil {
 		return err
