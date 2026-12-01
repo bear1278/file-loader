@@ -89,6 +89,10 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		if resp.StatusCode != http.StatusPartialContent {
 			return fmt.Errorf("bad status: %s", resp.Status)
 		}
+		_, err = file.Seek(start, io.SeekStart)
+		if err != nil {
+			return err
+		}
 		_, err = io.Copy(file, resp.Body)
 		if err != nil {
 			return err
