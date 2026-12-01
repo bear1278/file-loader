@@ -62,7 +62,7 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		return errors.New("not a valid download file")
 	}
 	totalChunks := (size + chunkSize - 1) / chunkSize
-	var start, seekStart, end int64
+	var start, end int64
 	end = chunkSize - 1
 	err := os.MkdirAll(savePath, os.ModePerm)
 	if err != nil {
@@ -89,7 +89,7 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		if resp.StatusCode != http.StatusPartialContent {
 			return fmt.Errorf("bad status: %s", resp.Status)
 		}
-		_, err = file.Seek(seekStart, io.SeekStart)
+		_, err = file.Seek(start, io.SeekStart)
 		if err != nil {
 			return err
 		}
@@ -97,8 +97,7 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		if err != nil {
 			return err
 		}
-		start = end
-		seekStart = end + 1
+		start = end + 1
 		end += chunkSize
 		if end > size {
 			end = size - 1
