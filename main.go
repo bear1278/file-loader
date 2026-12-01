@@ -16,10 +16,11 @@ import (
 const chunkSize = 1 * 1024 * 1024
 
 type DownloadState struct {
-	URL         string `json:"url"`
-	TotalSize   int64  `json:"total_size"`
-	ChunkSize   int    `json:"chunk_size"`
-	TotalChunks int    `json:"total_chunks"`
+	URL              string `json:"url"`
+	TotalSize        int64  `json:"total_size"`
+	ChunkSize        int    `json:"chunk_size"`
+	TotalChunks      int    `json:"total_chunks"`
+	DownloadedChunks []bool `json:"downloaded_chunks"`
 }
 
 func main() {
@@ -96,16 +97,20 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		return err
 	}
 	defer file.Close()
-	err = progressFile(DownloadState{
-		URL:         url,
-		ChunkSize:   chunkSize,
-		TotalChunks: int(totalChunks),
-		TotalSize:   size,
-	}, savePath)
+	state := DownloadState{
+		URL:              url,
+		ChunkSize:        chunkSize,
+		TotalChunks:      int(totalChunks),
+		TotalSize:        size,
+		DownloadedChunks: make([]bool, totalChunks),
+	}
+	err = progressFile(state, savePath)
+	if err != nil {
+		return err
+	}
 	for i := int64(1); i <= totalChunks; i++ {
 		req, _ := http.NewRequest("GET", url, nil)
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
-
 		resp, err := client.Do(req)
 		if err != nil {
 			return err
@@ -122,8 +127,13 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		if err != nil {
 			return err
 		}
-		start = end + 1
-		end += chunkSize
+		state.DownloadedChunks[i-1] = true
+		err = progressFile(state, savePath)
+		if err != nil {
+			return err
+		}
+		start = chunkSize * (i - 1)
+		end += (chunkSize * i) - 1
 		if end > size {
 			end = size - 1
 		}
