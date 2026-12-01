@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -57,33 +58,15 @@ func getMetaData(client *http.Client, url string) (int64, bool) {
 func downloadFile(client *http.Client, url, savePath string) error {
 	filename := path.Base(url)
 	size, acceptRanges := getMetaData(client, url)
+	if size == 0 || !acceptRanges {
+		return errors.New("not a valid download file")
+	}
 	totalChunks := (size + chunkSize - 1) / chunkSize
-	fmt.Println("Size: ", size)
-	fmt.Println("AcceptRanges: ", acceptRanges)
-	fmt.Println("Downloading ", filename)
-	fmt.Println("Count of chunks ", totalChunks)
-	var i int64 = 1
 	var start, end int64
 	end = chunkSize - 1
-	for ; i <= totalChunks; i++ {
-		fmt.Println("Chunk ", i, " bytes: ", start, "-", end)
-		start = end + 1
-		end += chunkSize
-		if end > size {
-			end = size
-		}
-	}
 	err := os.MkdirAll(savePath, os.ModePerm)
 	if err != nil {
 		return err
-	}
-	resp, err := http.Get(url)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("bad status: %s", resp.Status)
 	}
 	file, err := os.Create(savePath + "/" + filename)
 	if err != nil {
@@ -94,7 +77,29 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		return err
 	}
 	defer file.Close()
-	_, err = io.Copy(file, resp.Body)
+	for i := int64(1); i <= totalChunks; i++ {
+		req, _ := http.NewRequest("GET", url, nil)
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusPartialContent {
+			return fmt.Errorf("bad status: %s", resp.Status)
+		}
+		_, err = io.Copy(file, resp.Body)
+		if err != nil {
+			return err
+		}
+		start = end
+		end += chunkSize
+		if end > size {
+			end = size - 1
+		}
+	}
+
 	fmt.Println("Finish ", filename)
 	return err
 }
