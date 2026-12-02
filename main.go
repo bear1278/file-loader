@@ -54,10 +54,7 @@ func writeProgressFile(state DownloadState, filename string) error {
 		return errors.New("filename is empty")
 	}
 	data, _ := json.MarshalIndent(state, "", "  ")
-	var mu sync.Mutex
-	mu.Lock()
 	err := os.WriteFile(filename+".progress", data, 0644)
-	defer mu.Unlock()
 	return err
 }
 
@@ -69,10 +66,7 @@ func readProgressFile(filename string) (DownloadState, error) {
 	filename = filename + ".progress"
 	_, err := os.Stat(filename)
 	if err == nil {
-		var mu sync.Mutex
-		mu.Lock()
 		data, _ := os.ReadFile(filename)
-		mu.Unlock()
 		err = json.Unmarshal(data, &state)
 	}
 	return state, err
@@ -117,22 +111,6 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		return err
 	}
 	defer file.Close()
-	state, err := readProgressFile(savePath)
-	if os.IsNotExist(err) {
-		state = DownloadState{
-			URL:              url,
-			ChunkSize:        chunkSize,
-			TotalChunks:      int(totalChunks),
-			TotalSize:        size,
-			DownloadedChunks: make([]bool, totalChunks),
-		}
-		err = writeProgressFile(state, savePath)
-		if err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
 	jobs := make(chan int64, totalChunks)
 	var wg sync.WaitGroup
 	for i := 0; i < maxConcurrentChunks; i++ {
@@ -144,7 +122,8 @@ func downloadFile(client *http.Client, url, savePath string) error {
 			}
 		}()
 	}
-
+	close(jobs)
+	wg.Wait()
 	fmt.Println("Finish ", filename)
 	return err
 }
@@ -166,7 +145,9 @@ func downloadChunk(client *http.Client, url, savePath string, file *os.File, tot
 			TotalSize:        size,
 			DownloadedChunks: make([]bool, totalChunks),
 		}
+		mu.Lock()
 		err = writeProgressFile(state, savePath)
+		mu.Unlock()
 		if err != nil {
 			return err
 		}
@@ -195,7 +176,9 @@ func downloadChunk(client *http.Client, url, savePath string, file *os.File, tot
 		return err
 	}
 	state.DownloadedChunks[chunk-1] = true
+	mu.Lock()
 	err = writeProgressFile(state, savePath)
+	mu.Unlock()
 	if err != nil {
 		return err
 	}
