@@ -86,7 +86,9 @@ func readProgressFile(filename string) (DownloadState, error) {
 	filename = filename + ".progress"
 	_, err := os.Stat(filename)
 	if err == nil {
+		mu1.Lock()
 		data, _ := os.ReadFile(filename)
+		mu1.Unlock()
 		err = json.Unmarshal(data, &state)
 	}
 	return state, err
@@ -122,20 +124,23 @@ func downloadFile(client *http.Client, url, savePath string, ctx context.Context
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	currentChunk := 0
+	currentSize := int64(0)
 	for _, v := range state.DownloadedChunks {
 		if v {
-			currentChunk++
+			currentSize += chunkSize
 		} else {
 			break
 		}
+	}
+	if currentSize > size {
+		currentSize = size
 	}
 	progress := mpb.New()
 	bar := progress.AddBar(size,
 		mpb.PrependDecorators(decor.Name(filename)),
 		mpb.PrependDecorators(decor.Percentage()),
 	)
-	bar.IncrBy(currentChunk * chunkSize)
+	bar.IncrBy(int(currentSize))
 	err = os.MkdirAll(savePath, os.ModePerm)
 	if err != nil {
 		return err
@@ -155,11 +160,14 @@ func downloadFile(client *http.Client, url, savePath string, ctx context.Context
 	for i := 0; i < maxConcurrentChunks; i++ {
 		wg.Add(1)
 		go func() {
+			lastChunk := int64(0)
 			defer wg.Done()
 			select {
 			case <-ctx.Done():
+				updateState(lastChunk, totalChunks, size, savePath, url)
 				return
 			case chunk := <-jobs:
+				lastChunk = chunk
 				_ = downloadChunk(client, url, savePath, file, totalChunks, chunk, size, bar)
 			}
 		}()
@@ -223,7 +231,7 @@ func downloadChunk(client *http.Client, url, savePath string, file *os.File, tot
 	if err != nil {
 		return err
 	}
-	bar.IncrBy(chunkSize)
+	bar.IncrBy(int(end - start))
 	return nil
 }
 
@@ -243,4 +251,19 @@ func getChunkWithRetry(client *http.Client, url string, start, end int64) (*http
 		}
 	}
 	return response, err
+}
+
+func updateState(chunk, totalChunks, size int64, savePath, url string) {
+	state, err := readProgressFile(savePath)
+	if os.IsNotExist(err) {
+		state = DownloadState{
+			URL:              url,
+			ChunkSize:        chunkSize,
+			TotalChunks:      int(totalChunks),
+			TotalSize:        size,
+			DownloadedChunks: make([]bool, totalChunks),
+		}
+	}
+	state.DownloadedChunks[chunk] = true
+	_ = writeProgressFile(state, savePath)
 }
