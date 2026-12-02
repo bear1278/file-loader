@@ -65,6 +65,9 @@ func main() {
 		}(url)
 	}
 	wg.Wait()
+	for _, url := range urls {
+		updateState(url, pathName)
+	}
 }
 
 func writeProgressFile(state DownloadState, filename string) error {
@@ -160,14 +163,11 @@ func downloadFile(client *http.Client, url, savePath string, ctx context.Context
 	for i := 0; i < maxConcurrentChunks; i++ {
 		wg.Add(1)
 		go func() {
-			lastChunk := int64(0)
 			defer wg.Done()
 			select {
 			case <-ctx.Done():
-				updateState(lastChunk, totalChunks, size, savePath, url)
 				return
 			case chunk := <-jobs:
-				lastChunk = chunk
 				_ = downloadChunk(client, url, savePath, file, totalChunks, chunk, size, bar)
 			}
 		}()
@@ -253,17 +253,11 @@ func getChunkWithRetry(client *http.Client, url string, start, end int64) (*http
 	return response, err
 }
 
-func updateState(chunk, totalChunks, size int64, savePath, url string) {
+func updateState(url, pathName string) {
+	savePath := path.Join(pathName, path.Base(url)) + ".progress"
 	state, err := readProgressFile(savePath)
-	if os.IsNotExist(err) {
-		state = DownloadState{
-			URL:              url,
-			ChunkSize:        chunkSize,
-			TotalChunks:      int(totalChunks),
-			TotalSize:        size,
-			DownloadedChunks: make([]bool, totalChunks),
-		}
+	if err != nil {
+		return
 	}
-	state.DownloadedChunks[chunk] = true
 	_ = writeProgressFile(state, savePath)
 }
