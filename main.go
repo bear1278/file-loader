@@ -18,6 +18,9 @@ const maxRetries = 3
 const retryDelay = 2 * time.Second
 const maxConcurrentChunks = 8
 
+var mu1 sync.Mutex
+var mu2 sync.Mutex
+
 type DownloadState struct {
 	URL              string `json:"url"`
 	TotalSize        int64  `json:"total_size"`
@@ -54,7 +57,9 @@ func writeProgressFile(state DownloadState, filename string) error {
 		return errors.New("filename is empty")
 	}
 	data, _ := json.MarshalIndent(state, "", "  ")
+	mu1.Lock()
 	err := os.WriteFile(filename+".progress", data, 0644)
+	mu1.Unlock()
 	return err
 }
 
@@ -122,6 +127,9 @@ func downloadFile(client *http.Client, url, savePath string) error {
 			}
 		}()
 	}
+	for i := int64(1); i <= totalChunks; i++ {
+		jobs <- i
+	}
 	close(jobs)
 	wg.Wait()
 	fmt.Println("Finish ", filename)
@@ -130,7 +138,6 @@ func downloadFile(client *http.Client, url, savePath string) error {
 
 func downloadChunk(client *http.Client, url, savePath string, file *os.File, totalChunks, chunk, size int64) error {
 	var start, end int64
-	var mu sync.Mutex
 	start = chunkSize * (chunk - 1)
 	end += chunkSize*chunk - 1
 	if end > size {
@@ -145,9 +152,7 @@ func downloadChunk(client *http.Client, url, savePath string, file *os.File, tot
 			TotalSize:        size,
 			DownloadedChunks: make([]bool, totalChunks),
 		}
-		mu.Lock()
 		err = writeProgressFile(state, savePath)
-		mu.Unlock()
 		if err != nil {
 			return err
 		}
@@ -169,16 +174,14 @@ func downloadChunk(client *http.Client, url, savePath string, file *os.File, tot
 	if err != nil {
 		return err
 	}
-	mu.Lock()
+	mu2.Lock()
 	_, err = io.Copy(file, resp.Body)
-	mu.Unlock()
+	mu2.Unlock()
 	if err != nil {
 		return err
 	}
 	state.DownloadedChunks[chunk-1] = true
-	mu.Lock()
 	err = writeProgressFile(state, savePath)
-	mu.Unlock()
 	if err != nil {
 		return err
 	}
