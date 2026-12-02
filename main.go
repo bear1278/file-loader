@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/vbauerster/mpb/v8"
+	"github.com/vbauerster/mpb/v8/decor"
 	"io"
 	"net/http"
 	"os"
@@ -101,8 +103,27 @@ func downloadFile(client *http.Client, url, savePath string) error {
 	if size == 0 || !acceptRanges {
 		return errors.New("not a valid download file")
 	}
+
 	totalChunks := (size + chunkSize - 1) / chunkSize
-	err := os.MkdirAll(savePath, os.ModePerm)
+	state, err := readProgressFile(savePath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	currentChunk := 0
+	for _, v := range state.DownloadedChunks {
+		if v {
+			currentChunk++
+		} else {
+			break
+		}
+	}
+	progress := mpb.New()
+	bar := progress.AddBar(size,
+		mpb.PrependDecorators(decor.Name(filename)),
+		mpb.PrependDecorators(decor.Percentage()),
+	)
+	bar.IncrBy(currentChunk * chunkSize)
+	err = os.MkdirAll(savePath, os.ModePerm)
 	if err != nil {
 		return err
 	}
@@ -123,7 +144,7 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		go func() {
 			defer wg.Done()
 			for chunk := range jobs {
-				_ = downloadChunk(client, url, savePath, file, totalChunks, chunk, size)
+				_ = downloadChunk(client, url, savePath, file, totalChunks, chunk, size, bar)
 			}
 		}()
 	}
@@ -132,11 +153,12 @@ func downloadFile(client *http.Client, url, savePath string) error {
 	}
 	close(jobs)
 	wg.Wait()
+	progress.Wait()
 	fmt.Println("Finish ", filename)
 	return err
 }
 
-func downloadChunk(client *http.Client, url, savePath string, file *os.File, totalChunks, chunk, size int64) error {
+func downloadChunk(client *http.Client, url, savePath string, file *os.File, totalChunks, chunk, size int64, bar *mpb.Bar) error {
 	var start, end int64
 	start = chunkSize * (chunk - 1)
 	end += chunkSize*chunk - 1
@@ -185,6 +207,7 @@ func downloadChunk(client *http.Client, url, savePath string, file *os.File, tot
 	if err != nil {
 		return err
 	}
+	bar.IncrBy(chunkSize)
 	return nil
 }
 
