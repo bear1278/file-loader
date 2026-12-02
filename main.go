@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"strconv"
 	"sync"
@@ -40,11 +42,22 @@ func main() {
 	pathName := os.Args[1]
 	urls := os.Args[2:]
 	wg := sync.WaitGroup{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt)
+
+	go func() {
+		<-sigChan
+		fmt.Println("\nInterrupt signal received")
+		cancel()
+	}()
 	for _, url := range urls {
 		wg.Add(1)
 		go func(u string) {
 			defer wg.Done()
-			err := downloadFile(client, url, pathName)
+			err := downloadFile(client, url, pathName, ctx)
 			if err != nil {
 				fmt.Printf("Error downloading %s: %s\n", url, err)
 				return
@@ -97,7 +110,7 @@ func getMetaData(client *http.Client, url string) (int64, bool) {
 	return size, acceptRanges == "bytes"
 }
 
-func downloadFile(client *http.Client, url, savePath string) error {
+func downloadFile(client *http.Client, url, savePath string, ctx context.Context) error {
 	filename := path.Base(url)
 	size, acceptRanges := getMetaData(client, url)
 	if size == 0 || !acceptRanges {
@@ -143,7 +156,10 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for chunk := range jobs {
+			select {
+			case <-ctx.Done():
+				return
+			case chunk := <-jobs:
 				_ = downloadChunk(client, url, savePath, file, totalChunks, chunk, size, bar)
 			}
 		}()
