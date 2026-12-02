@@ -13,9 +13,10 @@ import (
 	"time"
 )
 
-const chunkSize = 1 * 1024 * 1024
+const chunkSize = 3 * 1024 * 1024
 const maxRetries = 3
 const retryDelay = 2 * time.Second
+const maxConcurrentChunks = 8
 
 type DownloadState struct {
 	URL              string `json:"url"`
@@ -53,7 +54,11 @@ func writeProgressFile(state DownloadState, filename string) error {
 		return errors.New("filename is empty")
 	}
 	data, _ := json.MarshalIndent(state, "", "  ")
-	return os.WriteFile(filename+".progress", data, 0644)
+	var mu sync.Mutex
+	mu.Lock()
+	err := os.WriteFile(filename+".progress", data, 0644)
+	defer mu.Unlock()
+	return err
 }
 
 func readProgressFile(filename string) (DownloadState, error) {
@@ -64,8 +69,10 @@ func readProgressFile(filename string) (DownloadState, error) {
 	filename = filename + ".progress"
 	_, err := os.Stat(filename)
 	if err == nil {
+		var mu sync.Mutex
+		mu.Lock()
 		data, _ := os.ReadFile(filename)
-
+		mu.Unlock()
 		err = json.Unmarshal(data, &state)
 	}
 	return state, err
@@ -96,11 +103,6 @@ func downloadFile(client *http.Client, url, savePath string) error {
 		return errors.New("not a valid download file")
 	}
 	totalChunks := (size + chunkSize - 1) / chunkSize
-	var start, end int64
-	end = chunkSize - 1
-	if end > size {
-		end = size - 1
-	}
 	err := os.MkdirAll(savePath, os.ModePerm)
 	if err != nil {
 		return err
@@ -131,40 +133,73 @@ func downloadFile(client *http.Client, url, savePath string) error {
 	} else if err != nil {
 		return err
 	}
-	for i := int64(1); i <= totalChunks; i++ {
-		if state.DownloadedChunks[i-1] {
-			continue
-		}
-		resp, err := getChunkWithRetry(client, url, start, end)
-		if err != nil {
-			continue
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusPartialContent {
-			return fmt.Errorf("bad status: %s", resp.Status)
-		}
-		_, err = file.Seek(start, io.SeekStart)
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(file, resp.Body)
-		if err != nil {
-			return err
-		}
-		state.DownloadedChunks[i-1] = true
-		err = writeProgressFile(state, savePath)
-		if err != nil {
-			return err
-		}
-		start = chunkSize * (i - 1)
-		end += (chunkSize * i) - 1
-		if end > size {
-			end = size - 1
-		}
+	jobs := make(chan int64, totalChunks)
+	var wg sync.WaitGroup
+	for i := 0; i < maxConcurrentChunks; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for chunk := range jobs {
+				_ = downloadChunk(client, url, savePath, file, totalChunks, chunk, size)
+			}
+		}()
 	}
 
 	fmt.Println("Finish ", filename)
 	return err
+}
+
+func downloadChunk(client *http.Client, url, savePath string, file *os.File, totalChunks, chunk, size int64) error {
+	var start, end int64
+	var mu sync.Mutex
+	start = chunkSize * (chunk - 1)
+	end += chunkSize*chunk - 1
+	if end > size {
+		end = size - 1
+	}
+	state, err := readProgressFile(savePath)
+	if os.IsNotExist(err) {
+		state = DownloadState{
+			URL:              url,
+			ChunkSize:        chunkSize,
+			TotalChunks:      int(totalChunks),
+			TotalSize:        size,
+			DownloadedChunks: make([]bool, totalChunks),
+		}
+		err = writeProgressFile(state, savePath)
+		if err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if state.DownloadedChunks[chunk-1] {
+		return nil
+	}
+	resp, err := getChunkWithRetry(client, url, start, end)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent {
+		return fmt.Errorf("bad status: %s", resp.Status)
+	}
+	_, err = file.Seek(start, io.SeekStart)
+	if err != nil {
+		return err
+	}
+	mu.Lock()
+	_, err = io.Copy(file, resp.Body)
+	mu.Unlock()
+	if err != nil {
+		return err
+	}
+	state.DownloadedChunks[chunk-1] = true
+	err = writeProgressFile(state, savePath)
+	if err != nil {
+		return err
+	}
+	return nil
 }
 
 func getChunkWithRetry(client *http.Client, url string, start, end int64) (*http.Response, error) {
