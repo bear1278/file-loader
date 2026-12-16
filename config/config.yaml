@@ -1,0 +1,5 @@
+timeout: 30s
+chunk_size_mb: 1
+max_concurrent_chunks: 8
+retry_delay: 2s
+max_retries: 3
