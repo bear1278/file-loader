@@ -5,6 +5,8 @@ import (
 	"github.com/vbauerster/mpb/v8/decor"
 )
 
+// Progress is a thin wrapper around a single mpb progress bar. The bar counts
+// bytes, but callers think in chunks, so every increment is ChunkSize bytes.
 type Progress struct {
 	Bar       *mpb.Bar
 	ChunkSize int
@@ -19,6 +21,8 @@ func NewProgress(size int64, filename string, chunkSize int) *Progress {
 	return &Progress{Bar: bar, ChunkSize: chunkSize}
 }
 
+// Init advances the bar by the chunks completed in an earlier run, so a
+// resumed download doesn't start from 0%.
 func (p *Progress) Init(loaded int) {
 	p.Bar.IncrBy(loaded * p.ChunkSize)
 }

@@ -3,11 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/signal"
+
 	"github.com/bear1278/file-loader/config"
 	"github.com/bear1278/file-loader/internal/download"
 	"golang.org/x/sync/errgroup"
-	"os"
-	"os/signal"
 )
 
 func main() {
@@ -27,9 +28,14 @@ func run() int {
 	pathName := os.Args[1]
 	urls := os.Args[2:]
 
+	// Ctrl+C cancels the context, which every downloader and HTTP request
+	// listens on, so in-flight chunks are stopped cleanly instead of killing
+	// the process mid-write.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
+	// Every URL downloads in its own goroutine; the first error cancels the
+	// rest through the errgroup-derived context inside each Downloader.
 	g := new(errgroup.Group)
 
 	for _, u := range urls {

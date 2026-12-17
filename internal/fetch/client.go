@@ -1,4 +1,4 @@
-package net
+package fetch
 
 import (
 	"context"
@@ -20,9 +20,13 @@ func NewClient(url string, cfg *config.Config) *Client {
 	return &Client{client: client, cfg: cfg, url: url}
 }
 
-func (c *Client) GetMetaData() (int64, bool) {
+func (c *Client) GetMetaData(ctx context.Context) (int64, bool) {
 	var size int64 = 0
-	resp, err := c.client.Head(c.url)
+	req, err := http.NewRequestWithContext(ctx, "HEAD", c.url, nil)
+	if err != nil {
+		return 0, false
+	}
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return size, false
 	}
@@ -43,7 +47,7 @@ func (c *Client) GetMetaData() (int64, bool) {
 
 func (c *Client) GetChunkWithRetry(ctx context.Context, start, end int) (*http.Response, error) {
 	response := &http.Response{}
-	err := error(nil)
+	globalErr := error(nil)
 	for attempt := 0; attempt < c.cfg.MaxRetries; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, "GET", c.url, nil)
 		if err != nil {
@@ -54,10 +58,10 @@ func (c *Client) GetChunkWithRetry(ctx context.Context, start, end int) (*http.R
 		if err == nil {
 			break
 		}
-
+		globalErr = err
 		if attempt < c.cfg.MaxRetries-1 {
 			time.Sleep(c.cfg.RetryDelay)
 		}
 	}
-	return response, err
+	return response, globalErr
 }

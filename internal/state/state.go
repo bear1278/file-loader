@@ -2,11 +2,15 @@ package state
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
 )
 
+// DownloadState is the on-disk snapshot of a download. It is stored as JSON
+// next to the target file with a .progress suffix, which is what allows an
+// interrupted run to resume instead of starting over.
 type DownloadState struct {
 	URL              string `json:"url"`
 	TotalSize        int64  `json:"total_size"`
@@ -15,24 +19,31 @@ type DownloadState struct {
 	DownloadedChunks []bool `json:"downloaded_chunks"`
 }
 
+// State is the concurrency-safe owner of DownloadState. Every mutation is
+// persisted immediately, so even a hard kill loses at most the chunk that was
+// in flight.
 type State struct {
 	progressPath  string
 	downloadState DownloadState
 	mu            sync.Mutex
 }
 
+// NewState loads an existing progress file for filePath, or creates a fresh
+// one. If the saved state disagrees with reality (different URL, size or
+// chunk layout), it is rewritten from scratch because the old chunk map would
+// describe a different set of byte ranges.
 func NewState(filePath, url string, chunkSize int, size, totalChunks int64) (*State, error) {
 	progressPath := filePath + ".progress"
 	state := State{progressPath: progressPath}
 	err := state.Load()
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		err = state.rewrite(url, chunkSize, size, totalChunks)
 		if err != nil {
 			return nil, err
 		}
 	} else if err != nil {
 		return nil, err
-	} else if state.downloadState.TotalSize != size {
+	} else if state.downloadState.TotalSize != size || state.downloadState.TotalChunks != int(totalChunks) || state.downloadState.ChunkSize != chunkSize || url != state.downloadState.URL {
 		err = state.rewrite(url, chunkSize, size, totalChunks)
 		if err != nil {
 			return nil, err
@@ -75,21 +86,26 @@ func (s *State) rewrite(url string, chunkSize int, size, totalChunks int64) erro
 
 func (s *State) Load() error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	_, err := os.Stat(s.progressPath)
-	if err == nil {
-		data, _ := os.ReadFile(s.progressPath)
-		err = json.Unmarshal(data, &s.downloadState)
+	if err != nil {
+		return err
 	}
-	s.mu.Unlock()
-	return err
+	data, err := os.ReadFile(s.progressPath)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, &s.downloadState)
 }
 
 func (s *State) Save() error {
 	s.mu.Lock()
-	data, _ := json.MarshalIndent(s.downloadState, "", "  ")
-	err := os.WriteFile(s.progressPath, data, 0644)
-	s.mu.Unlock()
-	return err
+	defer s.mu.Unlock()
+	data, err := json.MarshalIndent(s.downloadState, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.progressPath, data, 0o644)
 }
 
 func (s *State) MarkState(chunk int) error {
@@ -123,7 +139,7 @@ func (s *State) GetCountLoadedChunks() int {
 func (s *State) GetState(chunk int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if int(chunk) >= len(s.downloadState.DownloadedChunks) || int(chunk) < 0 {
+	if chunk >= len(s.downloadState.DownloadedChunks) || chunk < 0 {
 		return false
 	}
 	return s.downloadState.DownloadedChunks[chunk]

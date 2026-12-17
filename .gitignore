@@ -1,2 +1,18 @@
-.idea
-downloads
+# IDE
+.idea/
+
+# Build artifacts
+file-loader
+file-loader.exe
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Downloaded files and resume state
+downloads/
+*.progress
+
+# Local Go workspace
+go.work
+go.work.sum
